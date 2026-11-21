@@ -117,7 +117,7 @@ app.post('/api/chat', async (req, res) => {              // Chat API
     const response = await axios.post(
       'https://api.openai.com/v1/chat/completions',
       {
-        model: 'gpt-3.5-turbo',
+        model: 'gpt-5.4-mini',
         messages
       },
       {
