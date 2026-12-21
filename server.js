@@ -216,9 +216,13 @@ function generateRealtimeSpeech(text, speed) {
               output_modalities: ['audio'],
 
               instructions:
-                'You are a text-to-speech reader. ' +
-                'Read the supplied text aloud exactly. ' +
-                'Do not translate, answer or add words. ' +
+                'You are a professional text-to-speech reader. ' +
+                'Read the entire supplied text from beginning to end. ' +
+                'Read every sentence, every paragraph and every list item. ' +
+                'Never skip any words or sentences. ' +
+                'Never stop before reaching the end of the text. ' +
+                'Do not summarize, translate or answer. ' +
+                'Ignore emojis and formatting symbols only. ' +
                 'Preserve the original language. ' +
                 'Pronounce every word clearly.',
 
@@ -269,6 +273,13 @@ function generateRealtimeSpeech(text, speed) {
           chunks.push(
             Buffer.from(event.delta, 'base64')
           );
+        }
+
+        if (
+          event.type === 'response.output_audio_transcript.done'
+        ) {
+          console.log('TTS original:', text);
+          console.log('TTS spoken:', event.transcript);
         }
 
         if (event.type === 'response.done') {
