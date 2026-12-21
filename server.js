@@ -2,6 +2,7 @@ const express = require('express');
 const axios = require('axios');
 const cors = require('cors');
 const crypto = require('crypto');
+const WebSocket = require('ws');
 const rateLimit = require('express-rate-limit');
 const ttsCache = new Map();                    // key → base64 mp3
 const SIGN_SECRET = process.env.SIGN_SECRET || '6202TERCESYM';
@@ -51,7 +52,7 @@ function validateToken(token) {
   return true;
 }
 
-app.get('/health', (_, res) => res.send('ok'));      // Health 
+app.get('/health', (_, res) => res.send('ok'));      // Health check
 
 function verifySignedMac(mac, timestamp, signature) {
   if (!mac || !timestamp || !signature) return false;
@@ -66,8 +67,7 @@ function verifySignedMac(mac, timestamp, signature) {
     .update(mac + timestamp + SIGN_SECRET)
     .digest('hex');
 
-  // timing-safe compare
-  return crypto.timingSafeEqual(
+  return crypto.timingSafeEqual(                     // timing-safe compare
     Buffer.from(expected),
     Buffer.from(signature)
   );
@@ -146,56 +146,253 @@ setInterval(() => {            // Очистка протухших токено
   }
 }, 5 * 60 * 1000);
 
-app.post('/api/tts', async (req, res) => {
-  const { text, token, speed = 1.0 } = req.body;
+function pcmToWav(pcm) {
+  const header = Buffer.alloc(44);
 
-  if (!text || typeof text !== 'string') {
-    return res.status(400).json({ error: 'No text' });
-  }
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(24000, 24);
+  header.writeUInt32LE(48000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
 
-  if (!validateToken(token)) {
-    return res.status(403).json({ error: 'Invalid or expired token' });
-  }
+  return Buffer.concat([header, pcm]);
+}
 
-  const cacheKey = crypto                        // ключ кэша
-    .createHash('sha256')
-    .update(text + '|' + speed)
-    .digest('hex');
-                                      // если уже есть — отдаём сразу
-  if (ttsCache.has(cacheKey)) {      
-    return res.json({ audio: ttsCache.get(cacheKey), cached: true });
-  }
+function generateRealtimeSpeech(text, speed) {
+  return new Promise((resolve, reject) => {
 
-  try {
-    const response = await axios.post(
-      'https://api.openai.com/v1/audio/speech',
-      {
-        model: 'gpt-4o-mini-tts',
-        voice: 'alloy',
-        input: text,
-        format: 'mp3',
-        speed: speed                              // СКОРОСТЬ
-      },
+    const ws = new WebSocket(
+      'wss://api.openai.com/v1/realtime' +
+      '?model=gpt-realtime-2.1-mini',
       {
         headers: {
-          Authorization: `Bearer ${API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        responseType: 'arraybuffer',
-        timeout: 20000
+          Authorization: `Bearer ${API_KEY}`
+        }
       }
     );
 
+    const chunks = [];
+    let finished = false;
+
+    function finish(error, result) {
+      if (finished) return;
+
+      finished = true;
+      clearTimeout(timer);
+
+      ws.close();
+
+      if (error) reject(error);
+      else resolve(result);
+    }
+
+    const timer = setTimeout(() => {
+      finish(new Error('Realtime TTS timeout'));
+    }, 60000);
+
+    function send(data) {
+      ws.send(JSON.stringify(data));
+    }
+
+    ws.on('message', (raw) => {
+      try {
+        const event = JSON.parse(raw.toString());
+
+        if (event.type === 'session.created') {
+
+          send({
+            type: 'session.update',
+            session: {
+              type: 'realtime',
+
+              output_modalities: ['audio'],
+
+              instructions:
+                'You are a text-to-speech reader. ' +
+                'Read the supplied text aloud exactly. ' +
+                'Do not translate, answer or add words. ' +
+                'Preserve the original language. ' +
+                'Pronounce every word clearly.',
+
+              audio: {
+                input: {
+                  turn_detection: null
+                },
+                output: {
+                  format: {
+                    type: 'audio/pcm',
+                    rate: 24000
+                  },
+                  voice: 'alloy',
+                  speed: speed
+                }
+              }
+            }
+          });
+        }
+
+        if (event.type === 'session.updated') {
+
+          send({
+            type: 'conversation.item.create',
+            item: {
+              type: 'message',
+              role: 'user',
+              content: [
+                {
+                  type: 'input_text',
+                  text: text
+                }
+              ]
+            }
+          });
+
+          send({
+            type: 'response.create',
+            response: {
+              output_modalities: ['audio']
+            }
+          });
+        }
+
+        if (
+          event.type === 'response.output_audio.delta'
+        ) {
+          chunks.push(
+            Buffer.from(event.delta, 'base64')
+          );
+        }
+
+        if (event.type === 'response.done') {
+
+          if (
+            event.response?.status !== 'completed'
+          ) {
+            finish(
+              new Error('Incomplete audio response')
+            );
+            return;
+          }
+
+          if (chunks.length === 0) {
+            finish(new Error('No audio received'));
+            return;
+          }
+
+          const pcm = Buffer.concat(chunks);
+          const wav = pcmToWav(pcm);
+
+          finish(null, wav);
+        }
+
+        if (event.type === 'error') {
+          finish(
+            new Error(
+              event.error?.message ||
+              'Realtime API error'
+            )
+          );
+        }
+
+      } catch (error) {
+        finish(error);
+      }
+    });
+
+    ws.on('error', (error) => {
+      finish(error);
+    });
+
+    ws.on('close', () => {
+      if (!finished) {
+        finish(
+          new Error('WebSocket closed unexpectedly')
+        );
+      }
+    });
+  });
+}
+
+app.post('/api/tts', async (req, res) => {
+
+  const { text, token, speed = 1.0 } = req.body;
+
+  if (!text || typeof text !== 'string') {
+    return res.status(400).json({
+      error: 'No text'
+    });
+  }
+
+  if (!validateToken(token)) {
+    return res.status(403).json({
+      error: 'Invalid or expired token'
+    });
+  }
+
+  const speechSpeed = Math.max(
+    0.25,
+    Math.min(1.5, Number(speed) || 1.0)
+  );
+
+  const cacheKey = crypto
+    .createHash('sha256')
+    .update(
+      'gpt-realtime-2.1-mini|' +
+      text + '|' + speechSpeed
+    )
+    .digest('hex');
+
+  if (ttsCache.has(cacheKey)) {
+    return res.json({
+      audio: ttsCache.get(cacheKey),
+      cached: true
+    });
+  }
+
+  try {
+
+    const wav = await generateRealtimeSpeech(
+      text,
+      speechSpeed
+    );
+
     const base64Audio =
-      `data:audio/mp3;base64,${Buffer.from(response.data).toString('base64')}`;
+      'data:audio/wav;base64,' +
+      wav.toString('base64');
 
-    ttsCache.set(cacheKey, base64Audio);         // сохраняем в кэш
+    // Ограничиваем размер кэша
+    if (ttsCache.size >= 50) {
+      const firstKey =
+        ttsCache.keys().next().value;
 
-    res.json({ audio: base64Audio, cached: false });
+      ttsCache.delete(firstKey);
+    }
+
+    ttsCache.set(cacheKey, base64Audio);
+
+    res.json({
+      audio: base64Audio,
+      cached: false
+    });
 
   } catch (error) {
-    console.error('TTS error:', error.response?.data || error.message);
-    res.status(500).json({ error: 'TTS failed' });
+
+    console.error(
+      'TTS error:',
+      error.message
+    );
+
+    res.status(500).json({
+      error: 'TTS failed'
+    });
   }
 });
 
