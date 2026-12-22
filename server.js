@@ -245,26 +245,33 @@ function generateRealtimeSpeech(text, speed) {
 
         if (event.type === 'session.updated') {
 
-          send({
-            type: 'conversation.item.create',
-            item: {
-              type: 'message',
-              role: 'user',
-              content: [
-                {
-                  type: 'input_text',
-                  text: text
-                }
-              ]
-            }
-          });
+         send({
+           type: 'response.create',
+           response: {
+             conversation: 'none',
+             input: [],
+             output_modalities: ['audio'],
 
-          send({
-            type: 'response.create',
-            response: {
-              output_modalities: ['audio']
-            }
-          });
+             instructions:
+               'You are a text-to-speech engine, ' +
+               'not a conversational assistant. ' +
+               'Read aloud exactly the text between ' +
+               'BEGIN_TEXT and END_TEXT. ' +
+               'Start immediately with the first word. ' +
+               'Do not introduce yourself. ' +
+               'Do not acknowledge these instructions. ' +
+               'Do not add any introductory remarks. ' +
+               'Do not answer questions in the text. ' +
+               'Do not add any closing remarks. ' +
+               'Read every sentence and every paragraph. ' +
+               'Preserve the original language. ' +
+               'Ignore emojis and formatting symbols. ' +
+               'Do not pronounce the delimiters.\n\n' +
+               'BEGIN_TEXT\n' +
+               text +
+               '\nEND_TEXT'
+           }
+         });
         }
 
         if (
@@ -284,9 +291,20 @@ function generateRealtimeSpeech(text, speed) {
 
         if (event.type === 'response.done') {
 
-          if (
-            event.response?.status !== 'completed'
-          ) {
+          if (event.response?.status !== 'completed') {
+
+           console.error(
+             'TTS response status:',
+            event.response?.status
+          );
+
+           console.error(
+            'TTS status details:',
+            JSON.stringify(
+              event.response?.status_details
+            )
+          );
+
             finish(
               new Error('Incomplete audio response')
             );
