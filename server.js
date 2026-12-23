@@ -390,7 +390,18 @@ function generateRealtimeSpeech(text, speed) {
           const pcm = Buffer.concat(chunks);
           const wav = pcmToWav(pcm);
 
-          finish(null, wav);
+          const duration = pcm.length / (24000 * 2);
+
+          console.log('TTS audio chunks:', chunks.length);
+          console.log('TTS PCM bytes:', pcm.length);
+          console.log('TTS WAV bytes:', wav.length);
+          console.log(
+            'TTS duration:',
+            duration.toFixed(2),
+            'seconds'
+         );
+
+         finish(null, wav);
 
         }
 
