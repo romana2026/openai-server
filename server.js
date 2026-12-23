@@ -289,6 +289,14 @@ function generateRealtimeSpeech(text, speed) {
                'Do not add any closing remarks. ' +
                'Read every sentence and every paragraph. ' +
                'Preserve the original language. ' +
+               'Use authentic native pronunciation. ' +
+               'If the text is Romanian, pronounce it ' +
+               'according to standard Romanian phonetic rules. ' +
+               'In Romanian, pronounce CE and CI with the ' +
+               'sound /tʃ/, never with the sound /k/. ' +
+               'If the text is English, use natural ' +
+               'native English pronunciation. ' +
+               'Do not mix pronunciation rules of different languages. ' +
                'Ignore emojis and formatting symbols. ' +
                'Do not pronounce the delimiters.\n\n' +
                'BEGIN_TEXT\n' +
