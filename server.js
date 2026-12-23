@@ -166,6 +166,29 @@ function pcmToWav(pcm) {
   return Buffer.concat([header, pcm]);
 }
 
+function prepareSpeechText(text) {
+  return text
+    .normalize('NFC')
+    .replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/[\uFE0F\u200D]/g, '')
+    .replace(/^\s*[-*•]\s*/gm, '')
+    .replace(/[*_`#]/g, '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeSpeechText(text) {
+  return text
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[şș]/g, 'ș')
+    .replace(/[ţț]/g, 'ț')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function generateRealtimeSpeech(text, speed) {
   return new Promise((resolve, reject) => {
 
@@ -181,6 +204,7 @@ function generateRealtimeSpeech(text, speed) {
 
     const chunks = [];
     let finished = false;
+    let spokenText = '';
 
     function finish(error, result) {
       if (finished) return;
@@ -285,8 +309,7 @@ function generateRealtimeSpeech(text, speed) {
         if (
           event.type === 'response.output_audio_transcript.done'
         ) {
-          console.log('TTS original:', text);
-          console.log('TTS spoken:', event.transcript);
+          spokenText += ' ' + (event.transcript || '');
         }
 
         if (event.type === 'response.done') {
@@ -316,10 +339,29 @@ function generateRealtimeSpeech(text, speed) {
             return;
           }
 
+          const original = normalizeSpeechText(text);
+          const spoken = normalizeSpeechText(spokenText);
+
+          console.log('TTS original:', text);
+          console.log('TTS spoken:', spokenText);
+
+          if (original !== spoken) {
+
+            console.warn('TTS TEXT MISMATCH');
+            console.warn('Expected:', original);
+            console.warn('Received:', spoken);
+
+            finish(new Error('TTS text mismatch'));
+            return;
+          }
+
+          console.log('TTS CHECK OK');
+
           const pcm = Buffer.concat(chunks);
           const wav = pcmToWav(pcm);
 
           finish(null, wav);
+
         }
 
         if (event.type === 'error') {
@@ -348,6 +390,48 @@ function generateRealtimeSpeech(text, speed) {
       }
     });
   });
+}
+
+async function generateSpeechWithRetry(text, speed) {
+
+  const cleanText = prepareSpeechText(text);
+
+  if (!cleanText) {
+    throw new Error('Empty speech text');
+  }
+
+  const maxAttempts = 2;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+
+    try {
+
+      console.log('TTS attempt:', attempt);
+
+      const wav = await generateRealtimeSpeech(
+        cleanText,
+        speed
+      );
+
+      console.log('TTS SUCCESS');
+
+      return wav;
+
+    } catch (error) {
+
+      console.warn(
+        'TTS attempt failed:',
+        attempt,
+        error.message
+      );
+
+      if (attempt === maxAttempts) {
+        throw error;
+      }
+
+      console.log('TTS RETRY...');
+    }
+  }
 }
 
 app.post('/api/tts', async (req, res) => {
@@ -388,7 +472,7 @@ app.post('/api/tts', async (req, res) => {
 
   try {
 
-    const wav = await generateRealtimeSpeech(
+    const wav = await generateSpeechWithRetry(
       text,
       speechSpeed
     );
