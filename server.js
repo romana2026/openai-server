@@ -171,10 +171,23 @@ function prepareSpeechText(text) {
     .normalize('NFC')
     .replace(/\p{Extended_Pictographic}/gu, '')
     .replace(/[\uFE0F\u200D]/g, '')
-    .replace(/^\s*[-*•]\s*/gm, '')
     .replace(/[*_`#]/g, '')
-    .replace(/\s*\n+\s*/g, ' ')
-    .replace(/\s+/g, ' ')
+    .split(/\r?\n/)
+    .map(line => {
+      line = line.trim();
+
+      if (/^[-•]\s*/.test(line)) {
+        line = line.replace(/^[-•]\s*/, '');
+
+        if (!/[.!?;,:]$/.test(line)) {
+          line += ';';
+        }
+      }
+
+      return line;
+    })
+    .filter(line => line.length > 0)
+    .join('\n')
     .trim();
 }
 
@@ -288,6 +301,15 @@ function generateRealtimeSpeech(text, speed) {
                'Do not answer questions in the text. ' +
                'Do not add any closing remarks. ' +
                'Read every sentence and every paragraph. ' +
+               'Read each list item separately. ' +
+               'Make a short pause between list items. ' +
+               'Never insert conjunctions between list items. ' +
+               'Never add words such as "sau", "și", ' +
+               '"or" or "and" unless they are present ' +
+               'in the supplied text. ' +
+               'Do not improve the grammar or style. ' +
+               'Read even isolated words and short questions. ' +
+               'Do not omit any word, even a single word. ' +
                'Preserve the original language. ' +
                'Use authentic native pronunciation. ' +
                'If the text is Romanian, pronounce it ' +
