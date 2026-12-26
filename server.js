@@ -34,7 +34,7 @@ app.use('/api/', rateLimit({                  // Rate limit для API
 
 const allowedMacAddresses = ['D85ED35351D2', '60189512073D', '08606E944B0C'];
 
-const TOKEN_EXPIRY_TIME = 30 * 60 * 1000;            // 30 минут
+const TOKEN_EXPIRY_TIME = 2 * 60 * 60 * 1000;        // 2 часа
 const tokens = new Map();
 
 function generateToken() {
@@ -42,13 +42,20 @@ function generateToken() {
 }
 
 function validateToken(token) {
+
   const data = tokens.get(token);
+
   if (!data) return false;
 
-  if (Date.now() > data.expiry) {
+  const now = Date.now();
+
+  if (now >= data.expiry) {
     tokens.delete(token);
     return false;
   }
+                                           // Продлеваем срок действия токена
+  data.expiry = now + TOKEN_EXPIRY_TIME;
+
   return true;
 }
 
